@@ -1,0 +1,88 @@
+{
+  "uid": "cloudguard-api-performance",
+  "title": "CloudGuard — API Performance",
+  "tags": ["cloudguard", "api", "latency", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "editable": true,
+  "style": "dark",
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {
+    "refresh_intervals": ["5s", "10s", "15s", "30s", "1m", "5m"],
+    "time_options": ["5m", "15m", "1h", "24h", "7d"]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total HTTP Requests",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(cloudguard_http_requests_total)", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Avg Response Time (ms)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "(sum(rate(cloudguard_http_request_duration_seconds_sum[5m])) / clamp_min(sum(rate(cloudguard_http_request_duration_seconds_count[5m])), 0.0001)) * 1000", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "P95 Latency (ms)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(cloudguard_http_request_duration_seconds_bucket[5m])) by (le)) * 1000", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "P99 Latency (ms)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "histogram_quantile(0.99, sum(rate(cloudguard_http_request_duration_seconds_bucket[5m])) by (le)) * 1000", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "API Latency Percentiles (Avg / P95 / P99)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "(sum(rate(cloudguard_http_request_duration_seconds_sum[5m])) / clamp_min(sum(rate(cloudguard_http_request_duration_seconds_count[5m])), 0.0001)) * 1000", "legendFormat": "Avg (ms)", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum(rate(cloudguard_http_request_duration_seconds_bucket[5m])) by (le)) * 1000", "legendFormat": "P95 (ms)", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum(rate(cloudguard_http_request_duration_seconds_bucket[5m])) by (le)) * 1000", "legendFormat": "P99 (ms)", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP 2xx / 4xx / 5xx Rate",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "sum(rate(cloudguard_http_requests_total{status_code=~\"2..\"}[5m]))", "legendFormat": "2xx OK", "refId": "A" },
+        { "expr": "sum(rate(cloudguard_http_requests_total{status_code=~\"4..\"}[5m]))", "legendFormat": "4xx Client Error", "refId": "B" },
+        { "expr": "sum(rate(cloudguard_http_requests_total{status_code=~\"5..\"}[5m]))", "legendFormat": "5xx Server Error", "refId": "C" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Top API Endpoint Requests (req/s)",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "topk(10, sum by (method, path) (rate(cloudguard_http_requests_total[5m])))", "legendFormat": "{{method}} {{path}}", "refId": "A" }
+      ]
+    }
+  ]
+}

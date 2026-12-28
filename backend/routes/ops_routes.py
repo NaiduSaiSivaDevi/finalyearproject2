@@ -224,7 +224,12 @@ def list_logs(
     search: Optional[str] = None,
     severity: Optional[str] = None,
     category: Optional[str] = None,
+    service: Optional[str] = None,
+    request_id: Optional[str] = None,
     minutes: Optional[int] = None,
+    start: Optional[str] = None,
+    end: Optional[str] = None,
+    mode: str = "live",
     limit: int = 100,
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -232,12 +237,28 @@ def list_logs(
 ):
     safe_limit = max(1, min(limit, 500))
     safe_offset = max(0, offset)
+    if (mode or "live").strip().lower() == "demo":
+        from observability.demo_data import get_demo_logs
+
+        return get_demo_logs(
+            search=search,
+            severity=severity,
+            category=category,
+            service=service,
+            minutes=minutes,
+            limit=safe_limit,
+            offset=safe_offset,
+        )
     return query_logs(
         db,
         search=search,
         severity=severity,
         category=category,
+        service=service,
+        request_id=request_id,
         minutes=minutes,
+        start_iso=start,
+        end_iso=end,
         limit=safe_limit,
         offset=safe_offset,
     )

@@ -198,10 +198,11 @@ class SystemLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     timestamp = Column(DateTime, default=datetime.utcnow, index=True, nullable=False)
-    level = Column(String(30), default="Info", index=True, nullable=False)  # Info, Warning, High, Critical
+    request_id = Column(String(64), index=True, nullable=True)
+    level = Column(String(30), default="INFO", index=True, nullable=False)  # CRITICAL, ERROR, WARNING, INFO, DEBUG
     category = Column(String(60), default="application", index=True, nullable=False)
     event_type = Column(String(120), nullable=False)
-    service = Column(String(80), default="cloudguard-api", nullable=False)
+    service = Column(String(80), default="cloudguard-api", index=True, nullable=False)
     actor_email = Column(String(255), default="system", nullable=False)
     method = Column(String(16), nullable=True)
     path = Column(String(255), nullable=True)
@@ -242,3 +243,63 @@ class NotificationChannel(Base):
     last_status = Column(String(80), nullable=True)
     last_sent_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class MonitoringIntegration(Base):
+    __tablename__ = "monitoring_integrations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    provider = Column(String(40), unique=True, index=True, nullable=False)  # aws, azure, gcp, prometheus, grafana, elasticsearch, logstash, kibana
+    display_name = Column(String(120), nullable=False)
+    config_json = Column(Text, nullable=True)  # Non-secret config (region, url, project_id, etc.)
+    encrypted_credentials = Column(Text, nullable=True)  # Fernet-encrypted JSON secrets; never returned to client
+    is_enabled = Column(Boolean, default=False, nullable=False)
+    status = Column(String(40), default="not_configured", nullable=False)
+    last_status_message = Column(Text, nullable=True)
+    last_tested_at = Column(DateTime, nullable=True)
+    last_synced_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class AlertHistory(Base):
+    __tablename__ = "alert_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    dedup_key = Column(String(180), index=True, nullable=True)
+    category = Column(String(80), default="infrastructure", index=True, nullable=False)
+    title = Column(String(255), nullable=False)
+    severity = Column(String(20), default="HIGH", index=True, nullable=False)  # CRITICAL, HIGH, MEDIUM, LOW
+    source = Column(String(100), default="observability_rule", nullable=False)
+    description = Column(Text, nullable=False)
+    status = Column(String(30), default="open", index=True, nullable=False)  # open, acknowledged, resolved
+    occurrence_count = Column(Integer, default=1, nullable=False)
+    acknowledged_by = Column(String(255), nullable=True)
+    resolved_by = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True, nullable=False)
+    last_seen_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    acknowledged_at = Column(DateTime, nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+
+
+class ServiceStatus(Base):
+    __tablename__ = "service_status"
+
+    id = Column(Integer, primary_key=True, index=True)
+    service_name = Column(String(100), unique=True, index=True, nullable=False)
+    category = Column(String(60), nullable=False)
+    status = Column(String(40), nullable=False)
+    latency_ms = Column(Float, nullable=True)
+    detail = Column(Text, nullable=True)
+    checked_at = Column(DateTime, default=datetime.utcnow, index=True, nullable=False)
+
+
+class MonitoringPreference(Base):
+    __tablename__ = "monitoring_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_email = Column(String(255), unique=True, index=True, nullable=False)
+    mode = Column(String(20), default="live", nullable=False)  # demo | live
+    default_range = Column(String(20), default="1h", nullable=False)
+    refresh_interval_sec = Column(Integer, default=15, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

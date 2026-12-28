@@ -1,5 +1,6 @@
-"""Structured JSON logging with non-blocking Logstash/Elasticsearch shipping and SQLite fallback."""
+"""Structured JSON logging with secret redaction, request IDs, non-blocking ELK shipping, and SQLite fallback."""
 
+import contextvars
 from datetime import datetime, timedelta
 import json
 import os
@@ -10,6 +11,26 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
+
+from observability.secrets import redact_dict, redact_text
+
+request_id_ctx: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("cloudguard_request_id", default=None)
+
+_LEVEL_MAP = {
+    "CRITICAL": "CRITICAL",
+    "ERROR": "ERROR",
+    "HIGH": "ERROR",
+    "WARNING": "WARNING",
+    "WARN": "WARNING",
+    "MEDIUM": "WARNING",
+    "INFO": "INFO",
+    "LOW": "INFO",
+    "DEBUG": "DEBUG",
+}
+
+
+def normalize_level(level: str) -> str:
+    return _LEVEL_MAP.get((level or "INFO").strip().upper(), "INFO")
 
 _ship_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=1000)
 _worker_started = False
@@ -93,7 +114,7 @@ def emit_log(
     event_type: str,
     message: str,
     category: str = "application",
-    level: str = "Info",
+    level: str = "INFO",
     service: str = "cloudguard-api",
     actor_email: str = "system",
     method: Optional[str] = None,
@@ -101,11 +122,16 @@ def emit_log(
     status_code: Optional[int] = None,
     latency_ms: Optional[float] = None,
     client_ip: Optional[str] = None,
+    request_id: Optional[str] = None,
     details: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Persist structured log in SQLite and enqueue async delivery to Logstash/Elasticsearch."""
+    """Persist redacted structured log in SQLite and enqueue async delivery to Logstash/Elasticsearch."""
     now = datetime.utcnow()
-    details_str = json.dumps(details) if details else None
+    norm_level = normalize_level(level)
+    safe_message = redact_text(message)
+    safe_details = redact_dict(details) if details else {}
+    safe_details_str = json.dumps(safe_details) if safe_details else None
+    rid = request_id or request_id_ctx.get()
 
     if db is not None:
         try:
@@ -114,18 +140,19 @@ def emit_log(
             db.add(
                 SystemLog(
                     timestamp=now,
-                    level=level,
+                    request_id=rid,
+                    level=norm_level,
                     category=category,
                     event_type=event_type,
                     service=service,
-                    actor_email=actor_email,
+                    actor_email=redact_text(actor_email),
                     method=method,
                     path=path,
                     status_code=status_code,
                     latency_ms=latency_ms,
                     client_ip=client_ip,
-                    message=message,
-                    details_json=details_str,
+                    message=safe_message,
+                    details_json=safe_details_str,
                 )
             )
             db.commit()
@@ -136,19 +163,20 @@ def emit_log(
         _ensure_ship_worker()
         doc = {
             "@timestamp": now.isoformat() + "Z",
-            "level": level,
-            "severity": level,
+            "request_id": rid,
+            "level": norm_level,
+            "severity": norm_level,
             "category": category,
             "event_type": event_type,
             "service": service,
-            "actor_email": actor_email,
+            "actor_email": redact_text(actor_email),
             "method": method,
             "path": path,
             "status_code": status_code,
             "latency_ms": latency_ms,
             "client_ip": client_ip,
-            "message": message,
-            "details": details or {},
+            "message": safe_message,
+            "details": safe_details,
         }
         try:
             _ship_queue.put_nowait(doc)
@@ -277,7 +305,11 @@ def _query_elasticsearch(
     search: Optional[str],
     severity: Optional[str],
     category: Optional[str],
+    service: Optional[str],
+    request_id: Optional[str],
     minutes: Optional[int],
+    start_iso: Optional[str],
+    end_iso: Optional[str],
     limit: int,
     offset: int,
 ) -> Optional[Dict[str, Any]]:
@@ -290,15 +322,26 @@ def _query_elasticsearch(
             {
                 "multi_match": {
                     "query": search,
-                    "fields": ["message", "event_type", "actor_email", "path", "service"],
+                    "fields": ["message", "event_type", "actor_email", "path", "service", "request_id"],
                 }
             }
         )
     if severity:
-        must.append({"term": {"severity.keyword": severity}})
+        must.append({"term": {"severity.keyword": normalize_level(severity)}})
     if category:
         must.append({"term": {"category.keyword": category}})
-    if minutes:
+    if service:
+        must.append({"term": {"service.keyword": service}})
+    if request_id:
+        must.append({"term": {"request_id.keyword": request_id}})
+    if start_iso or end_iso:
+        rng: Dict[str, Any] = {}
+        if start_iso:
+            rng["gte"] = start_iso
+        if end_iso:
+            rng["lte"] = end_iso
+        must.append({"range": {"@timestamp": rng}})
+    elif minutes:
         must.append({"range": {"@timestamp": {"gte": f"now-{minutes}m"}}})
 
     query_body = {
@@ -319,22 +362,34 @@ def _query_elasticsearch(
             items.append(
                 {
                     "id": h.get("_id"),
+                    "request_id": src.get("request_id"),
                     "timestamp": src.get("@timestamp"),
                     "event_type": src.get("event_type", "LOG"),
                     "category": src.get("category", "application"),
+                    "service": src.get("service", "cloudguard-api"),
                     "user": src.get("actor_email", "system"),
                     "resource": src.get("path") or src.get("service") or "-",
                     "decision": src.get("decision") or (str(src["status_code"]) if src.get("status_code") else "-"),
-                    "severity": src.get("severity") or src.get("level") or "Info",
+                    "severity": normalize_level(src.get("severity") or src.get("level") or "INFO"),
                     "status_code": src.get("status_code"),
                     "latency_ms": src.get("latency_ms"),
                     "method": src.get("method"),
-                    "description": src.get("message", ""),
+                    "description": redact_text(src.get("message", "")),
                     "source": "elasticsearch",
-                    "details": src.get("details") or {},
+                    "is_demo": False,
+                    "details": redact_dict(src.get("details") or {}),
                 }
             )
-        return {"data_source": "elasticsearch", "elk_connected": True, "total": total, "items": items}
+        return {"data_source": "elasticsearch", "data_mode": "live", "is_demo": False, "elk_connected": True, "total": total, "items": items}
+    except Exception:
+        return None
+
+
+def _parse_iso(val: Optional[str]) -> Optional[datetime]:
+    if not val:
+        return None
+    try:
+        return datetime.fromisoformat(val.replace("Z", "+00:00")).replace(tzinfo=None)
     except Exception:
         return None
 
@@ -345,27 +400,36 @@ def query_logs(
     search: Optional[str] = None,
     severity: Optional[str] = None,
     category: Optional[str] = None,
+    service: Optional[str] = None,
+    request_id: Optional[str] = None,
     minutes: Optional[int] = None,
+    start_iso: Optional[str] = None,
+    end_iso: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
 ) -> Dict[str, Any]:
     """Query Elasticsearch when reachable; otherwise combine real SystemLog + AuditLog rows from SQLite."""
-    es_res = _query_elasticsearch(search, severity, category, minutes, limit, offset)
+    es_res = _query_elasticsearch(search, severity, category, service, request_id, minutes, start_iso, end_iso, limit, offset)
     if es_res is not None:
         return es_res
 
     from models import AuditLog, SystemLog
 
-    cutoff = datetime.utcnow() - timedelta(minutes=minutes) if minutes else None
-    sev_norm = (severity or "").strip().lower()
+    start_dt = _parse_iso(start_iso) or (datetime.utcnow() - timedelta(minutes=minutes) if minutes else None)
+    end_dt = _parse_iso(end_iso)
+    sev_norm = normalize_level(severity) if severity else ""
     cat_norm = (category or "").strip().lower()
+    svc_norm = (service or "").strip().lower()
+    rid_norm = (request_id or "").strip().lower()
     search_norm = (search or "").strip().lower()
 
     combined: List[Dict[str, Any]] = []
 
     sys_q = db.query(SystemLog)
-    if cutoff:
-        sys_q = sys_q.filter(SystemLog.timestamp >= cutoff)
+    if start_dt:
+        sys_q = sys_q.filter(SystemLog.timestamp >= start_dt)
+    if end_dt:
+        sys_q = sys_q.filter(SystemLog.timestamp <= end_dt)
     for row in sys_q.order_by(SystemLog.timestamp.desc()).limit(500).all():
         details_obj = {}
         if row.details_json:
@@ -376,53 +440,65 @@ def query_logs(
         combined.append(
             {
                 "id": f"sys-{row.id}",
+                "request_id": row.request_id,
                 "timestamp": row.timestamp.isoformat(),
                 "event_type": row.event_type,
                 "category": row.category,
+                "service": row.service,
                 "user": row.actor_email,
                 "resource": row.path or row.service,
                 "decision": str(row.status_code) if row.status_code else "-",
-                "severity": row.level,
+                "severity": normalize_level(row.level),
                 "status_code": row.status_code,
                 "latency_ms": row.latency_ms,
                 "method": row.method,
                 "description": row.message,
                 "source": "sqlite_system_logs",
-                "details": details_obj,
+                "is_demo": False,
+                "details": redact_dict(details_obj),
             }
         )
 
     audit_q = db.query(AuditLog)
-    if cutoff:
-        audit_q = audit_q.filter(AuditLog.created_at >= cutoff)
+    if start_dt:
+        audit_q = audit_q.filter(AuditLog.created_at >= start_dt)
+    if end_dt:
+        audit_q = audit_q.filter(AuditLog.created_at <= end_dt)
     for row in audit_q.order_by(AuditLog.created_at.desc()).limit(500).all():
         combined.append(
             {
                 "id": f"aud-{row.id}",
+                "request_id": None,
                 "timestamp": row.created_at.isoformat(),
                 "event_type": row.action,
                 "category": _classify_audit_action(row.action),
+                "service": "cloudguard-audit",
                 "user": row.actor_email,
                 "resource": row.resource,
                 "decision": row.decision or "-",
-                "severity": row.severity,
+                "severity": normalize_level(row.severity),
                 "status_code": None,
                 "latency_ms": None,
                 "method": None,
-                "description": row.details,
+                "description": redact_text(row.details),
                 "source": "sqlite_audit_logs",
+                "is_demo": False,
                 "details": {},
             }
         )
 
     filtered: List[Dict[str, Any]] = []
     for item in combined:
-        if sev_norm and item["severity"].lower() != sev_norm:
+        if sev_norm and item["severity"] != sev_norm:
             continue
         if cat_norm and item["category"].lower() != cat_norm:
             continue
+        if svc_norm and (item.get("service") or "").lower() != svc_norm:
+            continue
+        if rid_norm and (item.get("request_id") or "").lower() != rid_norm:
+            continue
         if search_norm:
-            hay = f"{item['event_type']} {item['user']} {item['resource']} {item['description']} {item['category']}".lower()
+            hay = f"{item['event_type']} {item['user']} {item['resource']} {item['description']} {item['category']} {item.get('service', '')} {item.get('request_id') or ''}".lower()
             if search_norm not in hay:
                 continue
         filtered.append(item)
@@ -432,6 +508,8 @@ def query_logs(
     page = filtered[offset : offset + limit]
     return {
         "data_source": "sqlite_audit_logs_fallback",
+        "data_mode": "live",
+        "is_demo": False,
         "elk_connected": False,
         "total": total,
         "items": page,

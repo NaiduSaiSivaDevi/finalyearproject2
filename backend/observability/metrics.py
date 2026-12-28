@@ -44,6 +44,8 @@ _counters: Dict[str, Any] = {
     "total_requests": 0,
     "error_requests": 0,      # 4xx + 5xx
     "server_errors": 0,       # 5xx
+    "unauthorized_count": 0,  # 401 + 403
+    "status_classes": {"2xx": 0, "4xx": 0, "5xx": 0},
     "in_flight": 0,
     "by_status": {},
     "by_endpoint": {},
@@ -151,6 +153,18 @@ if PROMETHEUS_CLIENT_AVAILABLE:
         ["event"],
         registry=REGISTRY,
     )
+    HTTP_UNAUTHORIZED_TOTAL = Counter(
+        "cloudguard_http_unauthorized_total",
+        "Total unauthorized or forbidden HTTP responses (401/403)",
+        ["status_code"],
+        registry=REGISTRY,
+    )
+    SERVICE_UP_GAUGE = Gauge(
+        "cloudguard_service_up",
+        "Availability status of CloudGuard services (1=healthy, 0=down/not connected)",
+        ["service"],
+        registry=REGISTRY,
+    )
     ALERTS_ACTIVE_GAUGE = Gauge(
         "cloudguard_alerts_active_total",
         "Unacknowledged alerts currently active in CloudGuard",
@@ -197,6 +211,13 @@ def record_http_request(method: str, path: str, status_code: int, duration_secon
             _counters["error_requests"] += 1
         if status_code >= 500:
             _counters["server_errors"] += 1
+            _counters["status_classes"]["5xx"] += 1
+        elif status_code >= 400:
+            _counters["status_classes"]["4xx"] += 1
+        elif 200 <= status_code < 300:
+            _counters["status_classes"]["2xx"] += 1
+        if status_code in (401, 403):
+            _counters["unauthorized_count"] += 1
 
         _counters["by_status"][status_str] = _counters["by_status"].get(status_str, 0) + 1
         ep = _counters["by_endpoint"].setdefault(
@@ -220,6 +241,8 @@ def record_http_request(method: str, path: str, status_code: int, duration_secon
         HTTP_REQUEST_DURATION.labels(method=method, path=norm_path).observe(duration_seconds)
         if status_code >= 400:
             HTTP_ERRORS_TOTAL.labels(method=method, path=norm_path, status_code=status_str).inc()
+        if status_code in (401, 403):
+            HTTP_UNAUTHORIZED_TOTAL.labels(status_code=status_str).inc()
 
 
 def record_auth_event(event: str) -> None:
@@ -367,6 +390,8 @@ def get_api_stats() -> Dict[str, Any]:
         total = _counters["total_requests"]
         errors = _counters["error_requests"]
         server_errors = _counters["server_errors"]
+        unauthorized = _counters["unauthorized_count"]
+        status_classes = dict(_counters["status_classes"])
         in_flight = _counters["in_flight"]
         by_status = dict(_counters["by_status"])
         latencies = list(_latencies_ms)
@@ -389,6 +414,7 @@ def get_api_stats() -> Dict[str, Any]:
 
     avg_ms = round(sum(latencies) / len(latencies), 2) if latencies else 0.0
     p95_ms = _percentile(latencies, 95)
+    p99_ms = _percentile(latencies, 99)
     err_rate = round((errors / total) * 100.0, 2) if total > 0 else 0.0
     server_err_rate = round((server_errors / total) * 100.0, 2) if total > 0 else 0.0
     req_per_min = round(len(recent_5m) / 5.0, 2)
@@ -397,12 +423,16 @@ def get_api_stats() -> Dict[str, Any]:
         "total_requests": total,
         "error_count": errors,
         "server_error_count": server_errors,
+        "unauthorized_count": unauthorized,
+        "status_classes": status_classes,
         "error_rate_pct": err_rate,
         "server_error_rate_pct": server_err_rate,
         "in_flight_requests": in_flight,
+        "active_connections": in_flight,
         "requests_per_minute": req_per_min,
         "avg_response_time_ms": avg_ms,
         "p95_response_time_ms": p95_ms,
+        "p99_response_time_ms": p99_ms,
         "status_breakdown": by_status,
         "top_endpoints": top_endpoints,
         "auth_events": auth_events,

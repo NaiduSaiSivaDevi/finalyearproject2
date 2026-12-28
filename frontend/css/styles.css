@@ -1691,3 +1691,192 @@ body.theme-dark .code-inline {
     height: 380px;
   }
 }
+
+/* Enterprise Observability Sidebar Sections, Demo/Live Toggle, Toasts & Skeletons */
+.nav-section-label {
+  margin: 14px 12px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #64748B;
+}
+
+.mode-toggle-group {
+  display: inline-flex;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 2px;
+  background: var(--bg-page);
+}
+
+body.theme-dark .mode-toggle-group {
+  background: #060D1A;
+  border-color: #26354D;
+}
+
+.mode-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mode-btn.active-live {
+  background: #059669;
+  color: #FFFFFF;
+}
+
+.mode-btn.active-demo {
+  background: #D97706;
+  color: #FFFFFF;
+}
+
+.demo-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FCD34D;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+body.theme-dark .demo-badge {
+  background: rgba(217, 119, 6, 0.2);
+  color: #FCD34D;
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.demo-banner {
+  padding: 11px 16px;
+  border-radius: 10px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+  background: #FFFBEB;
+  border: 1px solid #FCD34D;
+  color: #92400E;
+}
+
+body.theme-dark .demo-banner {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #FDE68A;
+}
+
+.pill-error { background: var(--danger-soft); color: var(--danger); }
+.pill-debug { background: #E2E8F0; color: #334155; }
+.pill-not_connected { background: #F1F5F9; color: #475569; }
+.pill-pending_test { background: var(--warning-soft); color: var(--warning); }
+.pill-healthy { background: var(--success-soft); color: var(--success); }
+.pill-demo { background: #FEF3C7; color: #92400E; }
+
+body.theme-dark .pill-debug { background: #1E293B; color: #CBD5E1; }
+body.theme-dark .pill-not_connected { background: #1E293B; color: #CBD5E1; }
+body.theme-dark .pill-demo { background: rgba(217, 119, 6, 0.2); color: #FCD34D; }
+body.theme-dark .pill-healthy { background: rgba(5, 150, 105, 0.18); color: #34D399; }
+
+.svc-dot.healthy { background: #10B981; }
+.svc-dot.not_connected, .svc-dot.pending_test { background: #94A3B8; }
+.svc-dot.demo { background: #F59E0B; }
+
+.custom-range-bar {
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.custom-range-bar.visible {
+  display: flex;
+}
+
+body.theme-dark .custom-range-bar {
+  background: #0B1426;
+  border-color: #1E293B;
+}
+
+.custom-range-bar input[type="datetime-local"] {
+  width: auto;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.skeleton {
+  background: linear-gradient(90deg, rgba(148,163,184,0.14) 25%, rgba(148,163,184,0.28) 50%, rgba(148,163,184,0.14) 75%);
+  background-size: 200% 100%;
+  animation: cg-shimmer 1.2s infinite;
+  border-radius: 6px;
+  height: 16px;
+}
+
+@keyframes cg-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.cg-toast-host {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
+}
+
+.cg-toast {
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #F8FAFC;
+  background: #0F172A;
+  border: 1px solid #334155;
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.45);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.cg-toast-success { border-color: #10B981; }
+.cg-toast-error { border-color: #EF4444; }
+.cg-toast-warning { border-color: #F59E0B; }
+.cg-toast.leaving { opacity: 0; transform: translateY(8px); }
+
+.integration-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.empty-state {
+  padding: 28px 18px;
+  text-align: center;
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+body.theme-dark .empty-state {
+  border-color: #26354D;
+  color: #94A3B8;
+}

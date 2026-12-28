@@ -250,3 +250,35 @@ class NotificationChannelRead(BaseModel):
     last_status: Optional[str]
     last_sent_at: Optional[datetime]
     created_at: datetime
+
+
+class MonitoringPreferenceUpdate(BaseModel):
+    mode: Optional[str] = None  # demo | live
+    default_range: Optional[str] = None  # 5m | 15m | 1h | 24h | 7d
+    refresh_interval_sec: Optional[int] = Field(default=None, ge=0, le=300)
+
+
+class IntegrationConfigUpdate(BaseModel):
+    display_name: Optional[str] = None
+    is_enabled: bool = True
+    config: dict = Field(default_factory=dict)  # Non-secret fields (region, url, project_id, etc.)
+    credentials: Optional[dict] = None  # Secret fields; encrypted at rest with Fernet, never returned
+
+
+class AlertHistoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    dedup_key: Optional[str]
+    category: str
+    title: str
+    severity: str
+    source: str
+    description: str
+    status: str
+    occurrence_count: int
+    acknowledged_by: Optional[str]
+    resolved_by: Optional[str]
+    created_at: datetime
+    last_seen_at: datetime
+    acknowledged_at: Optional[datetime]
+    resolved_at: Optional[datetime]

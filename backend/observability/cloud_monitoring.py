@@ -4,14 +4,41 @@ Never generates fake metrics or claims connectivity without valid credentials an
 """
 
 from datetime import datetime, timedelta
+import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from observability.secrets import decrypt_credentials
 
 
-def _aws_cloudwatch_status() -> Dict[str, Any]:
-    has_key = bool(os.getenv("AWS_ACCESS_KEY_ID"))
-    has_secret = bool(os.getenv("AWS_SECRET_ACCESS_KEY"))
-    region = (os.getenv("AWS_DEFAULT_REGION") or os.getenv("AWS_REGION") or "us-east-1").strip()
+def _load_db_integration(db, provider: str) -> tuple[Dict[str, Any], Dict[str, Any], Optional[str], Optional[str]]:
+    if db is None:
+        return {}, {}, None, None
+    try:
+        from models import MonitoringIntegration
+
+        row = db.query(MonitoringIntegration).filter(MonitoringIntegration.provider == provider).first()
+        if not row or not row.is_enabled:
+            return {}, {}, None, None
+        cfg = json.loads(row.config_json) if row.config_json else {}
+        creds = decrypt_credentials(row.encrypted_credentials)
+        last_tested = row.last_tested_at.isoformat() if row.last_tested_at else None
+        last_synced = row.last_synced_at.isoformat() if row.last_synced_at else None
+        return cfg, creds, last_tested, last_synced
+    except Exception:
+        return {}, {}, None, None
+
+
+def _aws_cloudwatch_status(db=None, config_override: Optional[Dict[str, Any]] = None, creds_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    db_cfg, db_creds, last_tested, last_synced = _load_db_integration(db, "aws")
+    cfg = config_override if config_override is not None else db_cfg
+    creds = creds_override if creds_override is not None else db_creds
+
+    access_key = (creds.get("access_key_id") or os.getenv("AWS_ACCESS_KEY_ID") or "").strip()
+    secret_key = (creds.get("secret_access_key") or os.getenv("AWS_SECRET_ACCESS_KEY") or "").strip()
+    region = (cfg.get("region") or os.getenv("AWS_DEFAULT_REGION") or os.getenv("AWS_REGION") or "us-east-1").strip()
+    has_key = bool(access_key)
+    has_secret = bool(secret_key)
     configured = has_key and has_secret
 
     base: Dict[str, Any] = {
@@ -23,6 +50,8 @@ def _aws_cloudwatch_status() -> Dict[str, Any]:
         "status": "not_configured",
         "sdk_installed": False,
         "required_env": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_DEFAULT_REGION"],
+        "last_tested_at": last_tested,
+        "last_synced_at": last_synced,
         "metrics": [],
         "services": [],
         "detail": "",
@@ -46,7 +75,12 @@ def _aws_cloudwatch_status() -> Dict[str, Any]:
         return base
 
     try:
-        cw = boto3.client("cloudwatch", region_name=region)
+        cw = boto3.client(
+            "cloudwatch",
+            region_name=region,
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+        )
         listed = cw.list_metrics(Namespace="AWS/EC2", MetricName="CPUUtilization")
         metrics_found = listed.get("Metrics", [])[:10]
         end_time = datetime.utcnow()
@@ -93,12 +127,16 @@ def _aws_cloudwatch_status() -> Dict[str, Any]:
     return base
 
 
-def _azure_monitor_status() -> Dict[str, Any]:
-    tenant = bool(os.getenv("AZURE_TENANT_ID"))
-    client = bool(os.getenv("AZURE_CLIENT_ID"))
-    secret = bool(os.getenv("AZURE_CLIENT_SECRET"))
-    sub_id = (os.getenv("AZURE_SUBSCRIPTION_ID") or "").strip()
-    configured = tenant and client and secret and bool(sub_id)
+def _azure_monitor_status(db=None, config_override: Optional[Dict[str, Any]] = None, creds_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    db_cfg, db_creds, last_tested, last_synced = _load_db_integration(db, "azure")
+    cfg = config_override if config_override is not None else db_cfg
+    creds = creds_override if creds_override is not None else db_creds
+
+    tenant_id = (creds.get("tenant_id") or os.getenv("AZURE_TENANT_ID") or "").strip()
+    client_id = (creds.get("client_id") or os.getenv("AZURE_CLIENT_ID") or "").strip()
+    client_secret = (creds.get("client_secret") or os.getenv("AZURE_CLIENT_SECRET") or "").strip()
+    sub_id = (cfg.get("subscription_id") or os.getenv("AZURE_SUBSCRIPTION_ID") or "").strip()
+    configured = bool(tenant_id and client_id and client_secret and sub_id)
 
     base: Dict[str, Any] = {
         "provider": "azure",
@@ -114,6 +152,8 @@ def _azure_monitor_status() -> Dict[str, Any]:
             "AZURE_CLIENT_SECRET",
             "AZURE_SUBSCRIPTION_ID",
         ],
+        "last_tested_at": last_tested,
+        "last_synced_at": last_synced,
         "metrics": [],
         "services": [],
         "detail": "",
@@ -138,7 +178,8 @@ def _azure_monitor_status() -> Dict[str, Any]:
         return base
 
     try:
-        credential = DefaultAzureCredential()
+        from azure.identity import ClientSecretCredential  # type: ignore
+        credential = ClientSecretCredential(tenant_id=tenant_id, client_id=client_id, client_secret=client_secret)
         client_obj = MonitorManagementClient(credential, sub_id)
         defs = list(client_obj.metric_definitions.list(f"/subscriptions/{sub_id}"))[:5]
         base["connected"] = True
@@ -165,11 +206,16 @@ def _azure_monitor_status() -> Dict[str, Any]:
     return base
 
 
-def _gcp_monitoring_status() -> Dict[str, Any]:
+def _gcp_monitoring_status(db=None, config_override: Optional[Dict[str, Any]] = None, creds_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    db_cfg, db_creds, last_tested, last_synced = _load_db_integration(db, "gcp")
+    cfg = config_override if config_override is not None else db_cfg
+    creds = creds_override if creds_override is not None else db_creds
+
     creds_path = (os.getenv("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
-    project_id = (os.getenv("GCP_PROJECT_ID") or "").strip()
+    service_account_json = creds.get("service_account_json")
+    project_id = (cfg.get("project_id") or os.getenv("GCP_PROJECT_ID") or "").strip()
     creds_exists = bool(creds_path) and os.path.isfile(creds_path)
-    configured = creds_exists and bool(project_id)
+    configured = (creds_exists or bool(service_account_json)) and bool(project_id)
 
     base: Dict[str, Any] = {
         "provider": "gcp",
@@ -180,6 +226,8 @@ def _gcp_monitoring_status() -> Dict[str, Any]:
         "status": "not_configured",
         "sdk_installed": False,
         "required_env": ["GOOGLE_APPLICATION_CREDENTIALS", "GCP_PROJECT_ID"],
+        "last_tested_at": last_tested,
+        "last_synced_at": last_synced,
         "metrics": [],
         "services": [],
         "detail": "",
@@ -206,7 +254,14 @@ def _gcp_monitoring_status() -> Dict[str, Any]:
         return base
 
     try:
-        client_obj = monitoring_v3.MetricServiceClient()
+        if service_account_json:
+            from google.oauth2 import service_account  # type: ignore
+
+            info = json.loads(service_account_json) if isinstance(service_account_json, str) else service_account_json
+            sa_creds = service_account.Credentials.from_service_account_info(info)
+            client_obj = monitoring_v3.MetricServiceClient(credentials=sa_creds)
+        else:
+            client_obj = monitoring_v3.MetricServiceClient()
         project_name = f"projects/{project_id}"
         descriptors = []
         for idx, desc in enumerate(client_obj.list_metric_descriptors(name=project_name)):
@@ -237,11 +292,11 @@ def _gcp_monitoring_status() -> Dict[str, Any]:
     return base
 
 
-def get_cloud_monitoring_overview() -> Dict[str, Any]:
+def get_cloud_monitoring_overview(db=None) -> Dict[str, Any]:
     providers = [
-        _aws_cloudwatch_status(),
-        _azure_monitor_status(),
-        _gcp_monitoring_status(),
+        _aws_cloudwatch_status(db=db),
+        _azure_monitor_status(db=db),
+        _gcp_monitoring_status(db=db),
     ]
     connected_count = sum(1 for p in providers if p["connected"])
     return {
@@ -251,12 +306,12 @@ def get_cloud_monitoring_overview() -> Dict[str, Any]:
     }
 
 
-def get_cloud_provider_monitoring(provider: str) -> Dict[str, Any]:
+def get_cloud_provider_monitoring(provider: str, db=None, config_override: Optional[Dict[str, Any]] = None, creds_override: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     key = provider.strip().lower()
     if key == "aws":
-        return _aws_cloudwatch_status()
+        return _aws_cloudwatch_status(db=db, config_override=config_override, creds_override=creds_override)
     if key == "azure":
-        return _azure_monitor_status()
+        return _azure_monitor_status(db=db, config_override=config_override, creds_override=creds_override)
     if key == "gcp":
-        return _gcp_monitoring_status()
+        return _gcp_monitoring_status(db=db, config_override=config_override, creds_override=creds_override)
     raise ValueError("Provider must be one of: aws, azure, gcp")

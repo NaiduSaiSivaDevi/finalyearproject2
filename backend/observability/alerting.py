@@ -128,9 +128,30 @@ def dispatch_alert_notifications(db, alert_payload: Dict[str, Any]) -> List[Dict
     return results
 
 
+def _severity_upper(sev: str) -> str:
+    s = (sev or "HIGH").strip().upper()
+    return s if s in {"CRITICAL", "HIGH", "MEDIUM", "LOW"} else "HIGH"
+
+
+def _metric_category(metric_key: str) -> str:
+    if metric_key == "cpu_usage_pct":
+        return "High CPU utilization"
+    if metric_key == "memory_usage_pct":
+        return "High memory utilization"
+    if metric_key == "disk_usage_pct":
+        return "Low disk space"
+    if metric_key in {"api_avg_latency_ms", "api_p95_latency_ms"}:
+        return "High API latency"
+    if metric_key == "api_error_rate_pct":
+        return "Unusual error rates"
+    if metric_key == "failed_auth_15m":
+        return "Authentication anomalies"
+    return "Infrastructure"
+
+
 def evaluate_alert_rules(db, metrics_bundle: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Evaluate enabled alert rules against real metrics, honoring cooldown periods."""
-    from models import Alert, AlertRule, AuditLog
+    """Evaluate enabled alert rules against real metrics with deduplication and cooldowns."""
+    from models import Alert, AlertHistory, AlertRule, AuditLog
 
     now = datetime.utcnow()
     fifteen_min_ago = now - timedelta(minutes=15)
@@ -159,12 +180,45 @@ def evaluate_alert_rules(db, metrics_bundle: Dict[str, Any]) -> List[Dict[str, A
             continue
         if not _compare(float(current_val), rule.operator, float(rule.threshold)):
             continue
+
+        dedup_key = f"rule:{rule.id}:{rule.metric_key}"
+        metric_label = ALLOWED_METRICS.get(rule.metric_key, rule.metric_key)
+        msg = f"{metric_label} is {round(float(current_val), 2)} (threshold: {rule.operator} {rule.threshold})."
+        sev_upper = _severity_upper(rule.severity)
+
+        # Deduplicate against already-open AlertHistory entries
+        existing = (
+            db.query(AlertHistory)
+            .filter(AlertHistory.dedup_key == dedup_key, AlertHistory.status.in_(["open", "acknowledged"]))
+            .order_by(AlertHistory.created_at.desc())
+            .first()
+        )
+        if existing:
+            existing.occurrence_count += 1
+            existing.last_seen_at = now
+            existing.description = msg
+            db.commit()
+            continue
+
         if rule.last_triggered_at and (now - rule.last_triggered_at).total_seconds() < rule.cooldown_seconds:
             continue
 
         rule.last_triggered_at = now
-        metric_label = ALLOWED_METRICS.get(rule.metric_key, rule.metric_key)
-        msg = f"{metric_label} is {round(float(current_val), 2)} (threshold: {rule.operator} {rule.threshold})."
+        hist = AlertHistory(
+            dedup_key=dedup_key,
+            category=_metric_category(rule.metric_key),
+            title=rule.name,
+            severity=sev_upper,
+            source="observability_rule",
+            description=msg,
+            status="open",
+            occurrence_count=1,
+            created_at=now,
+            last_seen_at=now,
+        )
+        db.add(hist)
+
+        # Mirror into legacy Alert table for backward compatibility with existing /api/alerts & dashboard KPI
         alert_obj = Alert(
             title=rule.name,
             severity=rule.severity,
@@ -175,12 +229,13 @@ def evaluate_alert_rules(db, metrics_bundle: Dict[str, Any]) -> List[Dict[str, A
         )
         db.add(alert_obj)
         db.commit()
-        db.refresh(alert_obj)
+        db.refresh(hist)
 
         alert_payload = {
-            "id": alert_obj.id,
+            "id": hist.id,
             "title": rule.name,
-            "severity": rule.severity,
+            "severity": sev_upper,
+            "category": hist.category,
             "metric_key": rule.metric_key,
             "current_value": round(float(current_val), 2),
             "threshold": rule.threshold,
@@ -192,8 +247,8 @@ def evaluate_alert_rules(db, metrics_bundle: Dict[str, Any]) -> List[Dict[str, A
             db,
             event_type="ALERT_TRIGGERED",
             message=f"{rule.name}: {msg}",
-            category="security" if rule.metric_key == "failed_auth_15m" else "server",
-            level=rule.severity if rule.severity in {"Critical", "High"} else "Warning",
+            category="security" if rule.metric_key == "failed_auth_15m" else "infrastructure",
+            level="CRITICAL" if sev_upper == "CRITICAL" else ("ERROR" if sev_upper == "HIGH" else "WARNING"),
             service="alert-engine",
             details=alert_payload,
         )

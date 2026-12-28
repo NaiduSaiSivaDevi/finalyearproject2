@@ -1,0 +1,79 @@
+{
+  "uid": "cloudguard-infrastructure",
+  "title": "CloudGuard — Infrastructure Overview",
+  "tags": ["cloudguard", "infrastructure", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "editable": true,
+  "style": "dark",
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {
+    "refresh_intervals": ["5s", "10s", "15s", "30s", "1m", "5m"],
+    "time_options": ["5m", "15m", "1h", "24h", "7d"]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "gauge",
+      "title": "CPU Utilization (%)",
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "cloudguard_system_cpu_usage_percent", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 75 }, { "color": "red", "value": 90 }] } } }
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Memory Utilization (%)",
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "cloudguard_system_memory_usage_percent", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 75 }, { "color": "red", "value": 88 }] } } }
+    },
+    {
+      "id": 3,
+      "type": "gauge",
+      "title": "Disk Utilization (%)",
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "cloudguard_system_disk_usage_percent", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 80 }, { "color": "red", "value": 92 }] } } }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Server Uptime",
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "cloudguard_server_uptime_seconds", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "CPU & Memory Utilization Over Time",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "cloudguard_system_cpu_usage_percent", "legendFormat": "CPU %", "refId": "A" },
+        { "expr": "cloudguard_system_memory_usage_percent", "legendFormat": "RAM %", "refId": "B" },
+        { "expr": "cloudguard_system_disk_usage_percent", "legendFormat": "Disk %", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Network Upload / Download (KB/s)",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "cloudguard_system_network_sent_kbps", "legendFormat": "Upload (TX KB/s)", "refId": "A" },
+        { "expr": "cloudguard_system_network_recv_kbps", "legendFormat": "Download (RX KB/s)", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "KBs" } }
+    }
+  ]
+}

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Login — CloudGuard Zero Trust</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="theme-dark">
+  <div class="auth-topbar">
+    <span class="pill pill-demo">DEMO MODE</span>
+    <button class="btn btn-secondary btn-sm theme-toggle-btn" id="theme-toggle-btn" type="button" aria-label="Toggle color theme"></button>
+  </div>
+
+  <main class="auth-page">
+    <section class="auth-card" aria-labelledby="login-heading">
+      <div class="auth-brand">
+        <div class="brand-icon auth-brand-icon" aria-hidden="true">CG</div>
+        <div>
+          <h1 class="auth-title" id="login-heading">Admin Login</h1>
+          <p class="auth-subtitle">CloudGuard Zero Trust Security Platform</p>
+        </div>
+      </div>
+
+      <div id="auth-banner" role="alert" aria-live="polite"></div>
+
+      <form id="login-form" novalidate>
+        <div class="form-group">
+          <label for="login-username">Username or Email</label>
+          <input
+            id="login-username"
+            name="username"
+            type="text"
+            placeholder="admin or admin@cloudguard.io"
+            autocomplete="username"
+            required
+            autofocus
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <div class="password-field">
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              placeholder="Enter password"
+              autocomplete="current-password"
+              required
+            />
+            <button
+              class="password-toggle"
+              id="toggle-password"
+              type="button"
+              aria-label="Show password"
+              aria-pressed="false"
+            >
+              <svg id="eye-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <button class="btn btn-primary auth-submit" id="login-submit" type="submit">
+          Sign In
+        </button>
+      </form>
+
+      <div class="demo-creds" aria-label="Demo login credentials">
+        <div class="demo-creds-header">
+          <span>Demo Accounts</span>
+          <span class="pill pill-info">RBAC</span>
+        </div>
+        <div class="demo-cred-row">
+          <div class="demo-cred-meta">
+            <span class="demo-cred-role">Administrator</span>
+            <span class="demo-cred-values">admin / admin123</span>
+          </div>
+          <button class="btn btn-secondary btn-sm" type="button" data-fill-user="admin" data-fill-pass="admin123">
+            Use Admin
+          </button>
+        </div>
+        <div class="demo-cred-row">
+          <div class="demo-cred-meta">
+            <span class="demo-cred-role">Security Analyst</span>
+            <span class="demo-cred-values">analyst / analyst123</span>
+          </div>
+          <button class="btn btn-secondary btn-sm" type="button" data-fill-user="analyst" data-fill-pass="analyst123">
+            Use Analyst
+          </button>
+        </div>
+      </div>
+
+      <details class="api-config">
+        <summary>API Server Settings</summary>
+        <div class="api-config-body">
+          <input id="api-base-input" type="url" placeholder="http://127.0.0.1:8001" aria-label="Backend API base URL" />
+          <button class="btn btn-secondary btn-sm" id="save-api-base" type="button">Save</button>
+        </div>
+      </details>
+
+      <div class="auth-footer">
+        <span class="sidebar-footer-status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>Zero Trust Auth · Active</span>
+        </span>
+        <span>Protected Portal</span>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script>
+    const ALLOWED_NEXT_PAGES = new Set([
+      "dashboard.html",
+      "providers.html",
+      "scanner.html",
+      "findings.html",
+      "policies.html",
+      "optimization.html",
+      "monitoring.html",
+      "logs.html",
+      "reports.html",
+      "users.html",
+    ]);
+
+    function getSafeNextPage() {
+      const next = new URLSearchParams(window.location.search).get("next") || "";
+      return ALLOWED_NEXT_PAGES.has(next) ? next : "dashboard.html";
+    }
+
+    // Theme setup
+    applyTheme(getPreferredTheme());
+    document.getElementById("theme-toggle-btn").addEventListener("click", () => {
+      const nextTheme = document.body.classList.contains("theme-dark") ? "light" : "dark";
+      localStorage.setItem("cg_theme", nextTheme);
+      applyTheme(nextTheme);
+    });
+
+    // Show status message from redirect reason
+    const reason = new URLSearchParams(window.location.search).get("reason");
+    if (reason === "logged_out") {
+      showBanner("auth-banner", "You have been signed out.", "success");
+    } else if (reason === "expired") {
+      showBanner("auth-banner", "Your session expired. Please sign in again.", "warning");
+    }
+
+    // If a token already exists, verify it and skip login if still valid
+    if (getToken() && getCurrentUser()) {
+      apiRequest("/api/auth/me")
+        .then((user) => {
+          localStorage.setItem("cg_user", JSON.stringify(user));
+          window.location.replace(getSafeNextPage());
+        })
+        .catch(() => {
+          clearSession();
+        });
+    }
+
+    // Show / hide password toggle
+    const pwdInput = document.getElementById("login-password");
+    const togglePwdBtn = document.getElementById("toggle-password");
+    const eyeIcon = document.getElementById("eye-icon");
+    togglePwdBtn.addEventListener("click", () => {
+      const show = pwdInput.type === "password";
+      pwdInput.type = show ? "text" : "password";
+      togglePwdBtn.setAttribute("aria-pressed", String(show));
+      togglePwdBtn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      eyeIcon.innerHTML = show
+        ? `<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/>`
+        : `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/>`;
+    });
+
+    // Quick-fill demo credentials
+    document.querySelectorAll("[data-fill-user]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("login-username").value = btn.dataset.fillUser;
+        document.getElementById("login-password").value = btn.dataset.fillPass;
+        document.getElementById("auth-banner").innerHTML = "";
+        document.getElementById("login-submit").focus();
+      });
+    });
+
+    // Optional API base URL setting
+    const apiBaseInput = document.getElementById("api-base-input");
+    apiBaseInput.value = getApiBase();
+    document.getElementById("save-api-base").addEventListener("click", () => {
+      const value = apiBaseInput.value.trim().replace(/\/+$/, "");
+      if (!value) {
+        localStorage.removeItem("cg_api_base");
+        apiBaseInput.value = getApiBase();
+        showBanner("auth-banner", `API URL reset to ${getApiBase()}.`, "info");
+        return;
+      }
+      if (!/^https?:\/\/.+/.test(value)) {
+        showBanner("auth-banner", "API URL must start with http:// or https://.", "error");
+        return;
+      }
+      localStorage.setItem("cg_api_base", value);
+      showBanner("auth-banner", `API URL updated to ${value}.`, "success");
+    });
+
+    // Login submission
+    const loginForm = document.getElementById("login-form");
+    const submitBtn = document.getElementById("login-submit");
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const identifier = document.getElementById("login-username").value.trim();
+      const password = document.getElementById("login-password").value;
+
+      if (!identifier || !password) {
+        showBanner("auth-banner", "Please enter both username/email and password.", "error");
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in...";
+      document.getElementById("auth-banner").innerHTML = "";
+
+      try {
+        const res = await apiRequest("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            email: identifier,
+            password,
+          }),
+        });
+        setSession(res.access_token, res.user);
+        window.location.replace(getSafeNextPage());
+      } catch (err) {
+        showBanner("auth-banner", err.message, "error");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In";
+      }
+    });
+  </script>
+</body>
+</html>

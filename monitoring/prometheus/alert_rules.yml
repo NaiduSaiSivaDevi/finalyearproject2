@@ -1,0 +1,75 @@
+groups:
+  - name: cloudguard_infrastructure_alerts
+    interval: 30s
+    rules:
+      - alert: CloudGuardBackendDown
+        expr: up{job="cloudguard-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CloudGuard FastAPI backend is unreachable"
+          description: "Prometheus failed to scrape cloudguard-api for more than 1 minute."
+
+      - alert: HighCPUUsage
+        expr: cloudguard_system_cpu_usage_percent > 85
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: "High CPU usage (> 85%)"
+          description: "Host CPU utilization is {{ $value }}%."
+
+      - alert: CriticalCPUUsage
+        expr: cloudguard_system_cpu_usage_percent > 95
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical CPU saturation (> 95%)"
+          description: "Host CPU utilization is {{ $value }}%."
+
+      - alert: HighMemoryUsage
+        expr: cloudguard_system_memory_usage_percent > 85
+        for: 2m
+        labels:
+          severity: high
+        annotations:
+          summary: "High memory usage (> 85%)"
+          description: "Host RAM utilization is {{ $value }}%."
+
+      - alert: HighDiskUsage
+        expr: cloudguard_system_disk_usage_percent > 90
+        for: 5m
+        labels:
+          severity: medium
+        annotations:
+          summary: "High disk usage (> 90%)"
+          description: "Root disk utilization is {{ $value }}%."
+
+      - alert: HighAPIErrorRate
+        expr: (sum(rate(cloudguard_http_errors_total[5m])) / clamp_min(sum(rate(cloudguard_http_requests_total[5m])), 0.001)) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Elevated API error rate (> 5%)"
+          description: "HTTP 4xx/5xx error rate over the last 5m is {{ $value }}%."
+
+      - alert: SlowAPIResponseTime
+        expr: (sum(rate(cloudguard_http_request_duration_seconds_sum[5m])) / clamp_min(sum(rate(cloudguard_http_request_duration_seconds_count[5m])), 0.001)) * 1000 > 500
+        for: 3m
+        labels:
+          severity: medium
+        annotations:
+          summary: "Slow API response time (> 500ms avg)"
+          description: "Average API latency over the last 5m is {{ $value }}ms."
+
+      - alert: UnusualLoginFailures
+        expr: increase(cloudguard_auth_events_total{event="login_failed"}[15m]) >= 5
+        for: 0m
+        labels:
+          severity: high
+        annotations:
+          summary: "Repeated failed login attempts"
+          description: "{{ $value }} failed logins detected in the last 15 minutes."

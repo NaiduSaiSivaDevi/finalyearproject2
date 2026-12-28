@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Observability Hub — CloudGuard Zero Trust</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+    <div class="main-wrapper">
+      <header class="topbar" id="app-topbar"></header>
+      <main class="content-area">
+        <div id="page-banner"></div>
+
+        <section class="obs-toolbar" aria-label="Monitoring controls">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <span class="obs-health-pill obs-health-healthy" id="obs-health-pill">
+              <span class="status-dot" style="background:currentColor;"></span>
+              <span>Checking...</span>
+            </span>
+            <span style="font-size:12px;color:var(--text-secondary);" id="obs-source-tag">Loading telemetry...</span>
+          </div>
+          <div class="obs-controls">
+            <select class="analytics-select" id="obs-range" aria-label="Timeframe">
+              <option value="5m">Last 5 minutes</option>
+              <option value="1h" selected>Last 1 hour</option>
+              <option value="24h">Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+            </select>
+            <select class="analytics-select" id="obs-autorefresh" aria-label="Auto refresh">
+              <option value="0">Auto-refresh: Off</option>
+              <option value="5">Every 5s</option>
+              <option value="15" selected>Every 15s</option>
+              <option value="30">Every 30s</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="obs-eval-btn" type="button">Evaluate Alerts</button>
+            <button class="btn btn-primary btn-sm" id="obs-refresh-btn" type="button">Refresh</button>
+          </div>
+        </section>
+
+        <nav class="obs-tabs" role="tablist" aria-label="Observability sections">
+          <button class="obs-tab active" data-tab="overview" type="button" role="tab">Overview</button>
+          <button class="obs-tab" data-tab="grafana" type="button" role="tab">Prometheus &amp; Grafana</button>
+          <button class="obs-tab" data-tab="cloud" type="button" role="tab">Cloud Monitoring</button>
+          <button class="obs-tab" data-tab="alerts" type="button" role="tab">Alerts &amp; Notifications</button>
+        </nav>
+
+        <!-- TAB 1: CENTRALIZED OVERVIEW -->
+        <div class="obs-panel active" id="panel-overview">
+          <section class="grid-4">
+            <div class="card">
+              <div class="kpi-label">Active Services</div>
+              <div class="kpi-value" id="k-services">-</div>
+              <div class="kpi-sub" id="k-uptime">Uptime: -</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label">CPU Usage</div>
+              <div class="kpi-value" id="k-cpu">-</div>
+              <div class="kpi-sub" id="k-cpu-sub">-</div>
+              <div class="meter-track"><div class="meter-fill" id="meter-cpu" style="width:0%"></div></div>
+            </div>
+            <div class="card">
+              <div class="kpi-label">Memory Usage</div>
+              <div class="kpi-value" id="k-mem">-</div>
+              <div class="kpi-sub" id="k-mem-sub">-</div>
+              <div class="meter-track"><div class="meter-fill" id="meter-mem" style="width:0%"></div></div>
+            </div>
+            <div class="card">
+              <div class="kpi-label">Disk Usage</div>
+              <div class="kpi-value" id="k-disk">-</div>
+              <div class="kpi-sub" id="k-disk-sub">-</div>
+              <div class="meter-track"><div class="meter-fill" id="meter-disk" style="width:0%"></div></div>
+            </div>
+          </section>
+
+          <section class="grid-4">
+            <div class="card">
+              <div class="kpi-label">Network RX / TX (KB/s)</div>
+              <div class="kpi-value" id="k-net" style="font-size:21px;">-</div>
+              <div class="kpi-sub" id="k-net-sub">-</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label">API Response Time</div>
+              <div class="kpi-value" id="k-latency">-</div>
+              <div class="kpi-sub" id="k-latency-sub">-</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label">Total Requests</div>
+              <div class="kpi-value" id="k-requests">-</div>
+              <div class="kpi-sub" id="k-errors-sub">- errors</div>
+            </div>
+            <div class="card">
+              <div class="kpi-label">Security Alerts</div>
+              <div class="kpi-value" id="k-alerts">-</div>
+              <div class="kpi-sub" id="k-alerts-sub">-</div>
+            </div>
+          </section>
+
+          <section class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">CPU, Memory &amp; Disk Utilization</h2>
+                <span class="card-badge">Real-Time</span>
+              </div>
+              <div class="obs-chart-box"><canvas id="chart-resources"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Network Traffic (KB/s)</h2>
+                <span class="card-badge">RX / TX</span>
+              </div>
+              <div class="obs-chart-box"><canvas id="chart-network"></canvas></div>
+            </div>
+          </section>
+
+          <section class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">API Latency &amp; Error Rate</h2>
+                <span class="card-badge">Performance</span>
+              </div>
+              <div class="obs-chart-box"><canvas id="chart-api-perf"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">HTTP Request Statistics</h2>
+                <span class="card-badge">By Status</span>
+              </div>
+              <div class="obs-chart-box"><canvas id="chart-status-codes"></canvas></div>
+            </div>
+          </section>
+
+          <section class="card section-gap">
+            <div class="card-header">
+              <h2 class="card-title">Service Health &amp; Integrations Matrix</h2>
+              <span class="card-badge">Live Probes</span>
+            </div>
+            <div class="service-grid" id="services-grid">
+              <div class="service-item">Loading services...</div>
+            </div>
+          </section>
+
+          <section class="grid-2">
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Server Runtime Information</h2></div>
+              <div class="table-wrap"><table><tbody id="server-meta"></tbody></table></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h2 class="card-title">Top API Endpoints</h2></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Endpoint</th><th>Reqs</th><th>Errors</th><th>Avg</th><th>Max</th></tr></thead>
+                  <tbody id="endpoints-body"><tr><td colspan="5">Loading...</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section class="card section-gap">
+            <div class="card-header">
+              <h2 class="card-title">Active Security &amp; Infrastructure Alerts</h2>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Severity</th><th>Title</th><th>Message</th><th>Timestamp</th><th>Action</th></tr></thead>
+                <tbody id="overview-alerts-body"><tr><td colspan="5">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2 class="card-title">Recent System &amp; Audit Logs</h2>
+              <a class="btn btn-secondary btn-sm" href="logs.html">Open Full ELK Logs &#8594;</a>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Timestamp</th><th>Category</th><th>Event</th><th>Severity</th><th>Message</th></tr></thead>
+                <tbody id="overview-logs-body"><tr><td colspan="5">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 2: PROMETHEUS & GRAFANA -->
+        <div class="obs-panel" id="panel-grafana">
+          <section class="grid-2">
+            <div class="card" id="prom-integration-card">Loading Prometheus status...</div>
+            <div class="card" id="grafana-integration-card">Loading Grafana status...</div>
+          </section>
+          <section class="card">
+            <div class="card-header">
+              <h2 class="card-title">Embedded Grafana Dashboard</h2>
+              <span class="card-badge">UID: cloudguard-observability</span>
+            </div>
+            <div id="grafana-embed-area">Checking Grafana availability...</div>
+          </section>
+        </div>
+
+        <!-- TAB 3: CLOUD MONITORING -->
+        <div class="obs-panel" id="panel-cloud">
+          <div class="banner banner-info">
+            <strong>Strict Credential Verification:</strong> AWS CloudWatch, Azure Monitor, and Google Cloud Monitoring only report <code class="code-inline">connected</code> and show metrics after valid credentials and SDK API verification succeed. No simulated cloud metrics are displayed.
+          </div>
+          <section class="grid-3" id="cloud-monitoring-grid">
+            <div class="card">Loading cloud provider health...</div>
+          </section>
+        </div>
+
+        <!-- TAB 4: ALERTS & NOTIFICATIONS -->
+        <div class="obs-panel" id="panel-alerts">
+          <section class="card section-gap">
+            <div class="card-header"><h2 class="card-title">Create Configurable Alert Rule (Admin Only)</h2></div>
+            <form id="alert-rule-form" class="form-grid">
+              <div class="form-group">
+                <label for="ar-name">Rule Name</label>
+                <input id="ar-name" type="text" required placeholder="High Latency Alert" />
+              </div>
+              <div class="form-group">
+                <label for="ar-metric">Metric</label>
+                <select id="ar-metric"></select>
+              </div>
+              <div class="form-group">
+                <label for="ar-op">Condition</label>
+                <select id="ar-op">
+                  <option value="gt">&gt; greater than</option>
+                  <option value="gte">&gt;= at least</option>
+                  <option value="lt">&lt; less than</option>
+                  <option value="lte">&lt;= at most</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ar-threshold">Threshold</label>
+                <input id="ar-threshold" type="number" step="0.1" required placeholder="80" />
+              </div>
+              <div class="form-group">
+                <label for="ar-sev">Severity</label>
+                <select id="ar-sev">
+                  <option value="Critical">Critical</option>
+                  <option value="High" selected>High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="ar-cooldown">Cooldown (sec)</label>
+                <input id="ar-cooldown" type="number" min="30" max="86400" value="300" />
+              </div>
+              <div class="form-group" style="justify-content:flex-end;">
+                <button class="btn btn-primary" type="submit">Add Rule</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="card section-gap">
+            <div class="card-header"><h2 class="card-title">Configured Alert Threshold Rules</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Rule</th><th>Metric</th><th>Threshold</th><th>Severity</th><th>Status</th><th>Last Triggered</th><th>Actions</th></tr></thead>
+                <tbody id="alert-rules-body"><tr><td colspan="7">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card section-gap">
+            <div class="card-header"><h2 class="card-title">Notification Integrations (Webhook / Slack / SMTP)</h2></div>
+            <form id="notif-form" class="form-grid" style="margin-bottom:16px;">
+              <div class="form-group">
+                <label for="nf-name">Channel Name</label>
+                <input id="nf-name" type="text" required placeholder="Ops Slack Webhook" />
+              </div>
+              <div class="form-group">
+                <label for="nf-type">Type</label>
+                <select id="nf-type">
+                  <option value="webhook">Webhook (POST JSON)</option>
+                  <option value="slack">Slack Incoming Webhook</option>
+                  <option value="email_smtp">Email (SMTP env required)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="nf-target">Target URL / Email</label>
+                <input id="nf-target" type="text" required placeholder="https://hooks.slack.com/..." />
+              </div>
+              <div class="form-group">
+                <label for="nf-sev">Min Severity</label>
+                <select id="nf-sev">
+                  <option value="Critical">Critical</option>
+                  <option value="High" selected>High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </div>
+              <div class="form-group" style="justify-content:flex-end;">
+                <button class="btn btn-primary" type="submit">Save Channel</button>
+              </div>
+            </form>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Name</th><th>Type</th><th>Target</th><th>Min Severity</th><th>Last Status</th><th>Actions</th></tr></thead>
+                <tbody id="notif-channels-body"><tr><td colspan="6">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header"><h2 class="card-title">Alert History</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Timestamp</th><th>Severity</th><th>Title</th><th>Source</th><th>Message</th><th>Status</th></tr></thead>
+                <tbody id="alert-history-body"><tr><td colspan="6">Loading...</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="js/monitoring.js"></script>
+</body>
+</html>

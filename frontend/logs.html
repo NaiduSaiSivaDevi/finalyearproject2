@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ELK Log Management — CloudGuard Zero Trust</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+    <div class="main-wrapper">
+      <header class="topbar" id="app-topbar"></header>
+      <main class="content-area">
+        <div id="page-banner"></div>
+
+        <section class="log-status-strip" id="elk-status-strip" aria-label="ELK stack status">
+          <span class="pill pill-neutral">Checking ELK Stack...</span>
+        </section>
+
+        <section class="grid-4">
+          <div class="card"><div class="kpi-label">Total Logs</div><div class="kpi-value" id="ls-total">-</div><div class="kpi-sub" id="ls-source">Source: -</div></div>
+          <div class="card"><div class="kpi-label">API / Failed Requests</div><div class="kpi-value" id="ls-api-err">-</div><div class="kpi-sub">HTTP 4xx / 5xx</div></div>
+          <div class="card"><div class="kpi-label">Auth Failures</div><div class="kpi-value" id="ls-auth-fail">-</div><div class="kpi-sub">LOGIN_FAILED events</div></div>
+          <div class="card"><div class="kpi-label">Security Events</div><div class="kpi-value" id="ls-security">-</div><div class="kpi-sub">Scans, policy, alerts</div></div>
+        </section>
+
+        <section class="card section-gap">
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="l-search">Search Logs</label>
+              <input id="l-search" type="text" placeholder="Search event, user, path, message..." />
+            </div>
+            <div class="form-group">
+              <label for="l-category">Category</label>
+              <select id="l-category">
+                <option value="">All Categories</option>
+                <option value="application">Application</option>
+                <option value="server">Server</option>
+                <option value="api_error">API Error (5xx)</option>
+                <option value="failed_request">Failed Request (4xx)</option>
+                <option value="authentication">Authentication</option>
+                <option value="security">Security</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="l-severity">Severity</label>
+              <select id="l-severity">
+                <option value="">All Severities</option>
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Warning">Warning</option>
+                <option value="Info">Info</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="l-range">Timeframe</label>
+              <select id="l-range">
+                <option value="">All Time</option>
+                <option value="5">Last 5 minutes</option>
+                <option value="60">Last 1 hour</option>
+                <option value="1440" selected>Last 24 hours</option>
+                <option value="10080">Last 7 days</option>
+              </select>
+            </div>
+            <div class="form-group" style="justify-content:flex-end;flex-direction:row;align-items:flex-end;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-primary" id="l-filter-btn" type="button">Apply</button>
+              <button class="btn btn-secondary" id="l-export-btn" type="button">Export CSV</button>
+              <button class="btn btn-secondary" id="l-auto-btn" type="button" data-on="false">Auto: Off</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2 class="card-title">Centralized Security &amp; System Logs</h2>
+            <span class="card-badge" id="logs-count-badge">0 entries</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Category</th>
+                  <th>Event Type</th>
+                  <th>User</th>
+                  <th>Resource</th>
+                  <th>Status</th>
+                  <th>Severity</th>
+                  <th>Description</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="logs-body">
+                <tr><td colspan="9">Loading logs...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination-bar">
+            <span id="logs-page-info">Showing 0 entries</span>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-secondary btn-sm" id="logs-prev" type="button" disabled>Previous</button>
+              <button class="btn btn-secondary btn-sm" id="logs-next" type="button" disabled>Next</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="js/api.js"></script>
+  <script src="js/layout.js"></script>
+  <script>
+    if (initLayout("ELK Log Management", "Elasticsearch · Logstash · Kibana")) {
+      const PAGE_SIZE = 25;
+      let currentOffset = 0;
+      let lastTotal = 0;
+      let autoTimer = null;
+
+      function decisionPillClass(decision) {
+        const d = String(decision || "neutral").toLowerCase();
+        if (/^\d{3}$/.test(d)) {
+          const code = Number(d);
+          if (code >= 500) return "deny";
+          if (code >= 400) return "warning";
+          return "allow";
+        }
+        return d;
+      }
+
+      function rangeMinutesToAlias(mins) {
+        if (mins === "5") return "5m";
+        if (mins === "60") return "1h";
+        if (mins === "10080") return "7d";
+        return "24h";
+      }
+
+      async function loadElkStatus() {
+        try {
+          const info = await apiRequest("/api/monitoring/integrations");
+          const es = info.elasticsearch || {};
+          const ls = info.logstash || {};
+          const kb = info.kibana || {};
+          document.getElementById("elk-status-strip").innerHTML = `
+            <span class="pill pill-${escapeHtml(es.status || "not_configured")}">Elasticsearch: ${escapeHtml((es.status || "not_configured").replace(/_/g, " "))}</span>
+            <span class="pill pill-${escapeHtml(ls.status || "not_configured")}">Logstash: ${escapeHtml((ls.status || "not_configured").replace(/_/g, " "))}</span>
+            <span class="pill pill-${escapeHtml(kb.status || "not_configured")}">Kibana: ${escapeHtml((kb.status || "not_configured").replace(/_/g, " "))}</span>
+            ${kb.connected && kb.url ? `<a class="btn btn-secondary btn-sm" href="${escapeHtml(kb.url)}" target="_blank" rel="noopener">Open Kibana &#8599;</a>` : ""}
+          `;
+        } catch {
+          document.getElementById("elk-status-strip").innerHTML = `<span class="pill pill-neutral">ELK probe unavailable</span>`;
+        }
+      }
+
+      async function loadLogs() {
+        try {
+          const qs = new URLSearchParams();
+          const search = document.getElementById("l-search").value.trim();
+          const category = document.getElementById("l-category").value;
+          const sev = document.getElementById("l-severity").value;
+          const minutes = document.getElementById("l-range").value;
+          if (search) qs.set("search", search);
+          if (category) qs.set("category", category);
+          if (sev) qs.set("severity", sev);
+          if (minutes) qs.set("minutes", minutes);
+          qs.set("limit", String(PAGE_SIZE));
+          qs.set("offset", String(currentOffset));
+
+          const [res, summary] = await Promise.all([
+            apiRequest(`/api/logs?${qs.toString()}`),
+            apiRequest(`/api/logs/summary?range=${rangeMinutesToAlias(minutes)}`),
+          ]);
+
+          lastTotal = res.total || res.items.length;
+          document.getElementById("ls-total").textContent = String(summary.total ?? lastTotal);
+          document.getElementById("ls-source").textContent = `Source: ${summary.data_source}`;
+          document.getElementById("ls-api-err").textContent = String(summary.api_errors || 0);
+          document.getElementById("ls-auth-fail").textContent = String(summary.auth_failures || 0);
+          document.getElementById("ls-security").textContent = String(summary.security_events || 0);
+          document.getElementById("logs-count-badge").textContent = `${lastTotal} entries`;
+
+          const tbody = document.getElementById("logs-body");
+          if (!res.items.length) {
+            tbody.innerHTML = `<tr><td colspan="9">No matching log entries found.</td></tr>`;
+          } else {
+            tbody.innerHTML = res.items
+              .map((l, idx) => {
+                const detailJson = JSON.stringify(
+                  {
+                    id: l.id,
+                    timestamp: l.timestamp,
+                    source: l.source,
+                    category: l.category,
+                    method: l.method,
+                    status_code: l.status_code,
+                    latency_ms: l.latency_ms,
+                    details: l.details || {},
+                  },
+                  null,
+                  2
+                );
+                return `
+                  <tr>
+                    <td style="white-space:nowrap;">${formatDate(l.timestamp)}</td>
+                    <td><span class="pill pill-info">${escapeHtml(l.category || "application")}</span></td>
+                    <td><strong>${escapeHtml(l.event_type)}</strong></td>
+                    <td>${escapeHtml(l.user)}</td>
+                    <td><code class="code-inline">${escapeHtml(l.resource)}</code></td>
+                    <td><span class="pill pill-${escapeHtml(decisionPillClass(l.decision))}">${escapeHtml(l.decision)}</span></td>
+                    <td><span class="pill pill-${escapeHtml((l.severity || "info").toLowerCase())}">${escapeHtml(l.severity)}</span></td>
+                    <td>${escapeHtml(l.description)}</td>
+                    <td><button class="btn btn-secondary btn-sm" type="button" onclick="toggleLogDetail(${idx})">JSON</button></td>
+                  </tr>
+                  <tr class="log-detail-row" id="log-detail-${idx}" style="display:none;">
+                    <td colspan="9"><pre>${escapeHtml(detailJson)}</pre></td>
+                  </tr>`;
+              })
+              .join("");
+          }
+
+          const start = lastTotal ? currentOffset + 1 : 0;
+          const end = Math.min(currentOffset + res.items.length, lastTotal);
+          document.getElementById("logs-page-info").textContent = `Showing ${start}–${end} of ${lastTotal}`;
+          document.getElementById("logs-prev").disabled = currentOffset === 0;
+          document.getElementById("logs-next").disabled = currentOffset + PAGE_SIZE >= lastTotal;
+        } catch (err) {
+          showBanner("page-banner", err.message, "error");
+        }
+      }
+
+      window.toggleLogDetail = (idx) => {
+        const row = document.getElementById(`log-detail-${idx}`);
+        if (row) row.style.display = row.style.display === "none" ? "table-row" : "none";
+      };
+
+      async function exportLogsCsv() {
+        try {
+          const qs = new URLSearchParams();
+          const search = document.getElementById("l-search").value.trim();
+          const category = document.getElementById("l-category").value;
+          const sev = document.getElementById("l-severity").value;
+          const minutes = document.getElementById("l-range").value;
+          if (search) qs.set("search", search);
+          if (category) qs.set("category", category);
+          if (sev) qs.set("severity", sev);
+          if (minutes) qs.set("range", rangeMinutesToAlias(minutes));
+
+          const token = getToken();
+          const resp = await fetch(`${getApiBase()}/api/logs/export?${qs.toString()}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (resp.status === 401) {
+            clearSession();
+            redirectToLogin("expired");
+            throw new Error("Session expired. Please sign in again.");
+          }
+          if (!resp.ok) throw new Error(`Export failed (${resp.status})`);
+          const blob = await resp.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "cloudguard_logs.csv";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.URL.revokeObjectURL(url);
+        } catch (err) {
+          showBanner("page-banner", err.message, "error");
+        }
+      }
+
+      document.getElementById("l-filter-btn").addEventListener("click", () => {
+        currentOffset = 0;
+        loadLogs();
+      });
+      document.getElementById("l-search").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          currentOffset = 0;
+          loadLogs();
+        }
+      });
+      document.getElementById("logs-prev").addEventListener("click", () => {
+        currentOffset = Math.max(0, currentOffset - PAGE_SIZE);
+        loadLogs();
+      });
+      document.getElementById("logs-next").addEventListener("click", () => {
+        currentOffset += PAGE_SIZE;
+        loadLogs();
+      });
+      document.getElementById("l-export-btn").addEventListener("click", exportLogsCsv);
+      document.getElementById("l-auto-btn").addEventListener("click", (e) => {
+        const btn = e.currentTarget;
+        const nextOn = btn.dataset.on !== "true";
+        btn.dataset.on = String(nextOn);
+        btn.textContent = nextOn ? "Auto: 10s" : "Auto: Off";
+        if (autoTimer) {
+          clearInterval(autoTimer);
+          autoTimer = null;
+        }
+        if (nextOn) {
+          autoTimer = setInterval(loadLogs, 10000);
+        }
+      });
+
+      loadElkStatus();
+      loadLogs();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+cluster.name: cloudguard-elk
+network.host: 0.0.0.0
+discovery.type: single-node
+# Local development configuration. Enable xpack.security with TLS and strong passwords in production.
+xpack.security.enabled: false

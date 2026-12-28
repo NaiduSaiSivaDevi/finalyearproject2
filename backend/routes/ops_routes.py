@@ -10,7 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from auth import get_current_user, hash_password, require_admin
-from database import get_db
+from database import DATABASE_MODE, get_db
 from observability.elk_logger import check_elk_status, query_logs
 from observability.metrics import get_api_stats, get_system_metrics
 from observability.prometheus_client_api import check_grafana_status, check_prometheus_status
@@ -160,7 +160,7 @@ def monitoring_health(db: Session = Depends(get_db)):
     return {
         "status": "healthy",
         "uptime_seconds": round(time.time() - START_TIME, 2),
-        "database": "sqlite_connected",
+        "database": DATABASE_MODE,
         "prometheus_configured": prom["configured"],
         "prometheus_connected": prom["connected"],
         "prometheus_status": prom["status"] if prom["configured"] else "not_configured_using_local_metrics",

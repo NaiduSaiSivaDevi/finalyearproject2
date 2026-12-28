@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 import os
 import sys
 import threading
@@ -9,8 +10,13 @@ _BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BACKEND_DIR not in sys.path:
     sys.path.insert(0, _BACKEND_DIR)
 
+if not logging.getLogger().handlers:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("cloudguard.main")
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from database import Base, SessionLocal, engine
 from observability.alerting import evaluate_alert_rules
@@ -33,10 +39,26 @@ from routes import (
 )
 from services.seed import seed_initial_data
 
-# Initialize SQLite tables and seed default DEMO MODE records
-Base.metadata.create_all(bind=engine)
-with SessionLocal() as db:
-    seed_initial_data(db)
+_db_initialized = False
+
+
+def init_database() -> bool:
+    """Create tables and seed default accounts/policies without crashing app import on transient DB errors."""
+    global _db_initialized
+    if _db_initialized:
+        return True
+    try:
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_initial_data(db)
+        _db_initialized = True
+        return True
+    except Exception:
+        logger.exception("Database initialization failed; will retry on lifespan startup")
+        return False
+
+
+init_database()
 
 _sampler_stop = threading.Event()
 
@@ -57,15 +79,19 @@ def _metrics_sampler_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     _sampler_stop.clear()
-    with SessionLocal() as db:
-        emit_log(
-            db,
-            event_type="SERVER_STARTED",
-            message="CloudGuard Zero Trust API started with observability middleware enabled.",
-            category="server",
-            level="Info",
-        )
-        capture_snapshot(db=db)
+    init_database()
+    try:
+        with SessionLocal() as db:
+            emit_log(
+                db,
+                event_type="SERVER_STARTED",
+                message="CloudGuard Zero Trust API started with observability middleware enabled.",
+                category="server",
+                level="Info",
+            )
+            capture_snapshot(db=db)
+    except Exception:
+        logger.exception("Non-fatal startup telemetry error")
     if not os.getenv("VERCEL"):
         sampler = threading.Thread(target=_metrics_sampler_loop, name="cloudguard-metrics-sampler", daemon=True)
         sampler.start()
@@ -78,6 +104,15 @@ app = FastAPI(
     version="1.1.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error. Check server logs for details."},
+    )
 
 app.add_middleware(
     CORSMiddleware,
@@ -104,19 +139,22 @@ async def observability_middleware(request: Request, call_next):
     except Exception as exc:
         elapsed = time.perf_counter() - t0
         record_http_request(method, path, 500, elapsed)
-        with SessionLocal() as db:
-            emit_log(
-                db,
-                event_type="UNHANDLED_EXCEPTION",
-                message=f"Unhandled error on {method} {path}: {exc}",
-                category="api_error",
-                level="Critical",
-                method=method,
-                path=path,
-                status_code=500,
-                latency_ms=round(elapsed * 1000.0, 2),
-                client_ip=client_ip,
-            )
+        try:
+            with SessionLocal() as db:
+                emit_log(
+                    db,
+                    event_type="UNHANDLED_EXCEPTION",
+                    message=f"Unhandled error on {method} {path}: {exc}",
+                    category="api_error",
+                    level="Critical",
+                    method=method,
+                    path=path,
+                    status_code=500,
+                    latency_ms=round(elapsed * 1000.0, 2),
+                    client_ip=client_ip,
+                )
+        except Exception:
+            logger.exception("Failed to persist exception telemetry log")
         raise
 
     elapsed = time.perf_counter() - t0
@@ -124,19 +162,22 @@ async def observability_middleware(request: Request, call_next):
     record_http_request(method, path, status_code, elapsed)
 
     if status_code >= 400:
-        with SessionLocal() as db:
-            emit_log(
-                db,
-                event_type="HTTP_ERROR" if status_code >= 500 else "REQUEST_FAILED",
-                message=f"{method} {path} returned HTTP {status_code} in {round(elapsed * 1000.0, 2)}ms.",
-                category="api_error" if status_code >= 500 else "failed_request",
-                level="High" if status_code >= 500 else "Warning",
-                method=method,
-                path=path,
-                status_code=status_code,
-                latency_ms=round(elapsed * 1000.0, 2),
-                client_ip=client_ip,
-            )
+        try:
+            with SessionLocal() as db:
+                emit_log(
+                    db,
+                    event_type="HTTP_ERROR" if status_code >= 500 else "REQUEST_FAILED",
+                    message=f"{method} {path} returned HTTP {status_code} in {round(elapsed * 1000.0, 2)}ms.",
+                    category="api_error" if status_code >= 500 else "failed_request",
+                    level="High" if status_code >= 500 else "Warning",
+                    method=method,
+                    path=path,
+                    status_code=status_code,
+                    latency_ms=round(elapsed * 1000.0, 2),
+                    client_ip=client_ip,
+                )
+        except Exception:
+            logger.warning("Failed to persist HTTP %s telemetry log for %s", status_code, path)
     return response
 
 

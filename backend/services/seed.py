@@ -1,27 +1,35 @@
+import os
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from auth import hash_password
 from models import AlertRule, AuditLog, CloudProvider, User, ZeroTrustPolicy
 
 
 def seed_initial_data(db: Session) -> None:
-    if db.query(User).count() == 0:
-        users = [
+    admin_password = (os.getenv("SEED_ADMIN_PASSWORD") or "").strip() or "admin123"
+    analyst_password = (os.getenv("SEED_ANALYST_PASSWORD") or "").strip() or "analyst123"
+
+    if not db.query(User).filter(func.lower(User.email) == "admin@cloudguard.io").first():
+        db.add(
             User(
                 email="admin@cloudguard.io",
                 full_name="Security Administrator",
-                hashed_password=hash_password("admin123"),
+                hashed_password=hash_password(admin_password),
                 role="admin",
                 is_active=True,
-            ),
+            )
+        )
+
+    if not db.query(User).filter(func.lower(User.email) == "analyst@cloudguard.io").first():
+        db.add(
             User(
                 email="analyst@cloudguard.io",
                 full_name="Cloud Security Analyst",
-                hashed_password=hash_password("analyst123"),
+                hashed_password=hash_password(analyst_password),
                 role="analyst",
                 is_active=True,
-            ),
-        ]
-        db.add_all(users)
+            )
+        )
 
     if db.query(CloudProvider).count() == 0:
         providers = [

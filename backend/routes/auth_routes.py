@@ -1,5 +1,8 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from auth import create_access_token, get_current_user, hash_password, verify_password
@@ -10,29 +13,55 @@ from observability.metrics import record_auth_event
 from schemas import LoginRequest, TokenResponse, UserCreate, UserRead
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+logger = logging.getLogger("cloudguard.auth")
+
+
+def _safe_audit_log(db: Session, entry: AuditLog) -> None:
+    try:
+        db.add(entry)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to write auth audit log entry")
+
+
+def _safe_emit_log(db: Session, **kwargs) -> None:
+    try:
+        emit_log(db, **kwargs)
+    except Exception:
+        logger.exception("Failed to emit structured auth log")
 
 
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     raw_identifier = (payload.email or payload.username or "").strip()
-    if not raw_identifier:
+    if not raw_identifier or not payload.password:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Username or email is required",
+            detail="Username/email and password are required",
         )
 
     identifier = raw_identifier.lower()
-    user = db.query(User).filter(func.lower(User.email) == identifier).first()
-    if not user and "@" not in identifier:
-        user = (
-            db.query(User)
-            .filter(func.lower(User.email) == f"{identifier}@cloudguard.io")
-            .first()
+    try:
+        user = db.query(User).filter(func.lower(User.email) == identifier).first()
+        if not user and "@" not in identifier:
+            user = (
+                db.query(User)
+                .filter(func.lower(User.email) == f"{identifier}@cloudguard.io")
+                .first()
+            )
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Database error while querying user during login")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable during authentication. Check server logs and DATABASE_URL.",
         )
 
     if not user or not verify_password(payload.password, user.hashed_password):
         record_auth_event("login_failed")
-        db.add(
+        _safe_audit_log(
+            db,
             AuditLog(
                 actor_email=raw_identifier,
                 action="LOGIN_FAILED",
@@ -40,10 +69,9 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
                 decision="DENY",
                 severity="Warning",
                 details="Invalid username/email or password attempt.",
-            )
+            ),
         )
-        db.commit()
-        emit_log(
+        _safe_emit_log(
             db,
             event_type="LOGIN_FAILED",
             message=f"Failed login attempt for '{raw_identifier}'.",
@@ -64,7 +92,8 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
     token = create_access_token(data={"sub": user.email, "role": user.role})
     record_auth_event("login_success")
-    db.add(
+    _safe_audit_log(
+        db,
         AuditLog(
             actor_email=user.email,
             action="LOGIN_SUCCESS",
@@ -72,10 +101,9 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             decision="ALLOW",
             severity="Info",
             details=f"User {user.email} ({user.role}) authenticated.",
-        )
+        ),
     )
-    db.commit()
-    emit_log(
+    _safe_emit_log(
         db,
         event_type="LOGIN_SUCCESS",
         message=f"User {user.email} ({user.role}) signed in.",
@@ -101,12 +129,13 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: Session = Depends(get_db)):
-    if db.query(User).filter(User.email == payload.email).first():
+    email = payload.email.strip().lower()
+    if db.query(User).filter(func.lower(User.email) == email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
     role = payload.role if payload.role in {"analyst", "viewer"} else "analyst"
     user = User(
-        email=payload.email,
-        full_name=payload.full_name,
+        email=email,
+        full_name=payload.full_name.strip(),
         hashed_password=hash_password(payload.password),
         role=role,
         is_active=True,
@@ -114,7 +143,7 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
     db.add(user)
     db.add(
         AuditLog(
-            actor_email=payload.email,
+            actor_email=email,
             action="USER_REGISTERED",
             resource="/api/auth/register",
             decision="ALLOW",
@@ -130,7 +159,8 @@ def register(payload: UserCreate, db: Session = Depends(get_db)):
 @router.post("/logout")
 def logout(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     record_auth_event("logout")
-    db.add(
+    _safe_audit_log(
+        db,
         AuditLog(
             actor_email=current_user.email,
             action="LOGOUT",
@@ -138,10 +168,9 @@ def logout(current_user: User = Depends(get_current_user), db: Session = Depends
             decision="ALLOW",
             severity="Info",
             details=f"User {current_user.email} ({current_user.role}) signed out.",
-        )
+        ),
     )
-    db.commit()
-    emit_log(
+    _safe_emit_log(
         db,
         event_type="LOGOUT",
         message=f"User {current_user.email} signed out.",

@@ -3,8 +3,13 @@ import os
 from datetime import datetime
 from typing import List
 
-REPORTS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "generated_reports")
-os.makedirs(REPORTS_DIR, exist_ok=True)
+_DEFAULT_REPORTS_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "generated_reports")
+REPORTS_DIR = os.path.join("/tmp", "generated_reports") if os.getenv("VERCEL") else _DEFAULT_REPORTS_DIR
+try:
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+except OSError:
+    REPORTS_DIR = os.path.join("/tmp", "generated_reports")
+    os.makedirs(REPORTS_DIR, exist_ok=True)
 
 
 def generate_csv_report(filename: str, headers: List[str], rows: List[List[str]]) -> str:

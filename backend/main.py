@@ -1,7 +1,13 @@
 from contextlib import asynccontextmanager
 import os
+import sys
 import threading
 import time
+
+# Ensure sibling modules inside backend/ resolve when imported from the repo root (e.g. on Vercel)
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,8 +66,9 @@ async def lifespan(_: FastAPI):
             level="Info",
         )
         capture_snapshot(db=db)
-    sampler = threading.Thread(target=_metrics_sampler_loop, name="cloudguard-metrics-sampler", daemon=True)
-    sampler.start()
+    if not os.getenv("VERCEL"):
+        sampler = threading.Thread(target=_metrics_sampler_loop, name="cloudguard-metrics-sampler", daemon=True)
+        sampler.start()
     yield
     _sampler_stop.set()
 

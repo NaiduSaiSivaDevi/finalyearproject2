@@ -1,7 +1,16 @@
-const DEFAULT_API_BASE = "http://127.0.0.1:8001";
+const LOCAL_API_BASE = "http://127.0.0.1:8001";
+
+function getDefaultApiBase() {
+  if (typeof window === "undefined") return LOCAL_API_BASE;
+  const host = window.location.hostname;
+  if (!host || host === "localhost" || host === "127.0.0.1") {
+    return LOCAL_API_BASE;
+  }
+  return "";
+}
 
 function getApiBase() {
-  return localStorage.getItem("cg_api_base") || DEFAULT_API_BASE;
+  return localStorage.getItem("cg_api_base") || getDefaultApiBase();
 }
 
 function getToken() {
@@ -87,8 +96,9 @@ async function apiRequest(path, options = {}) {
       headers,
     });
   } catch (err) {
+    const target = getApiBase() || window.location.origin;
     throw new Error(
-      `Cannot reach backend API at ${getApiBase()}. Ensure FastAPI is running.`
+      `Cannot reach backend API at ${target}. Ensure FastAPI is running.`
     );
   }
 

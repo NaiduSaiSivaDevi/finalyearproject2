@@ -2,10 +2,12 @@ const LOCAL_API_BASE = "http://127.0.0.1:8001";
 
 function getDefaultApiBase() {
   if (typeof window === "undefined") return LOCAL_API_BASE;
-  const host = window.location.hostname;
-  if (!host || host === "localhost" || host === "127.0.0.1") {
+  const { protocol, hostname, port } = window.location;
+  // Standalone local dev server (node frontend/serve.mjs on :5600) or file:// preview
+  if (protocol === "file:" || ((hostname === "localhost" || hostname === "127.0.0.1") && port === "5600")) {
     return LOCAL_API_BASE;
   }
+  // Deployed on Vercel or running locally via `vercel dev` (same-origin rewrites)
   return "";
 }
 
